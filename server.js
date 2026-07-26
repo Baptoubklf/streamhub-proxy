@@ -55,9 +55,12 @@ app.get('/', async (req, res) => {
   }
 
   try {
-    const upstream = await fetch(targetUrl, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (SmartTV; StreamHub-Proxy)', ...extraHeaders },
-    });
+    const forwardHeaders = { 'User-Agent': 'Mozilla/5.0 (SmartTV; StreamHub-Proxy)', ...extraHeaders };
+    // Transmet la requête "Range" du lecteur (indispensable pour avancer/
+    // reculer dans une vidéo — sans ça, seul le tout début est accessible).
+    if (req.headers.range) forwardHeaders['Range'] = req.headers.range;
+
+    const upstream = await fetch(targetUrl, { headers: forwardHeaders });
 
     const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
     const selfOrigin = `${req.protocol}://${req.get('host')}${req.path}`;
@@ -71,11 +74,15 @@ app.get('/', async (req, res) => {
       return res.send(rewritten);
     }
 
-    // Segments/flux binaires (.ts, .m4s, etc.) : relais en flux continu,
+    // Segments/flux binaires (.ts, .m4s, .mp4, etc.) : relais en flux continu,
     // sans bufferiser — indispensable pour un direct TV qui ne se termine
-    // jamais.
+    // jamais. On relaie aussi les en-têtes liés au "Range" pour permettre
+    // d'avancer/reculer dans la vidéo.
     res.status(upstream.status);
     res.set('Content-Type', contentType);
+    res.set('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+    if (upstream.headers.get('content-range')) res.set('Content-Range', upstream.headers.get('content-range'));
+    if (upstream.headers.get('content-length')) res.set('Content-Length', upstream.headers.get('content-length'));
     upstream.body.pipe(res);
   } catch (err) {
     res.status(502).json({ error: 'Impossible de joindre le portail cible.', detail: err.message });
